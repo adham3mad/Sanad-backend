@@ -1,246 +1,80 @@
 ﻿using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
-using Microsoft.EntityFrameworkCore;
-using Microsoft.Extensions.Options;
-using Sanad.DTOs;
-using Sanad.Models.Data;
-using SendGrid;
-using SendGrid.Helpers.Mail;
-using System.Security.Cryptography;
+using Sanad.Application.Common;
+using Sanad.Application.DTOs;
+using Sanad.Application.Interfaces;
+using Sanad.Domain.Interfaces.Services;
 
-namespace SanadAPI.Controllers
+namespace Sanad.Controllers;
+
+[Route("api/[controller]")]
+[Authorize]
+public sealed class UsersController : BaseApiController
 {
-    [Route("api/[controller]")]
-    [ApiController]
-    [AllowAnonymous]
+    private readonly IUserService _userService;
+    private readonly IUserPlanService _userPlanService;
+    private readonly IServiceProviderService _serviceProviderService;
+    private readonly ICurrentUserService _currentUserService;
 
-    public class UsersController : ControllerBase
+    public UsersController(
+        IUserService userService,
+        IUserPlanService userPlanService,
+        IServiceProviderService serviceProviderService,
+        ICurrentUserService currentUserService)
     {
-        private readonly EmailSettings emailSettings;
-        private readonly DbEntity context;
-        private static Dictionary<Guid, (string Token, DateTime Expiry)> _verificationTokens = new();
-
-        public UsersController(DbEntity _context, IOptions<EmailSettings> _emailSettings)
-        {
-            context = _context;
-            emailSettings = _emailSettings.Value;
-        }
-
-        [HttpGet]
-        public async Task<ActionResult<IEnumerable<UserDto>>> GetAllUsers()
-        {
-
-            var users = await context.Users
-                .Include(u => u.Conversations)
-                .ThenInclude(c => c.Messages)
-                .Select(u => new UserDto
-                {
-                    Id = u.Id,
-                    Name = u.Name,
-                    Image = u.Image,
-                    Email = u.Email,
-                    Role = u.Role,
-                    Conversations = u.Conversations.Select(c => new ConversationDto
-                    {
-                        Id = c.Id,
-                        Title = c.Title,
-                        CreatedAt = c.CreatedAt,
-                        Messages = c.Messages.Select(m => new MessageDto
-                        {
-                            Id = m.Id,
-                            Role = m.Role,
-                            Content = m.Content,
-                            CreatedAt = m.CreatedAt
-                        }).ToList()
-                    }).ToList()
-                })
-                .ToListAsync();
-
-            return Ok(users);
-        }
-
-        [HttpGet("{id}")]
-        public async Task<ActionResult<UserDto>> GetUser(Guid id)
-        {
-            var user = await context.Users
-                .Include(u => u.Conversations)
-                .ThenInclude(c => c.Messages)
-                .FirstOrDefaultAsync(u => u.Id == id);
-
-            if (user == null) return NotFound();
-
-            return new UserDto
-            {
-                Id = user.Id,
-                Name = user.Name,
-                Image = user.Image,
-                Email = user.Email,
-                Role = user.Role,
-                Conversations = user.Conversations.Select(c => new ConversationDto
-                {
-                    Id = c.Id,
-                    Title = c.Title,
-                    CreatedAt = c.CreatedAt,
-                    Messages = c.Messages.Select(m => new MessageDto
-                    {
-                        Id = m.Id,
-                        Role = m.Role,
-                        Content = m.Content,
-                        CreatedAt = m.CreatedAt
-                    }).ToList()
-                }).ToList()
-            };
-        }
-
-        [HttpPost]
-        public async Task<ActionResult<UserDto>> CreateUser(CreateUserDto dto)
-        {
-            if (!ModelState.IsValid) return BadRequest(ModelState);
-
-            var user = new User
-            {
-                Id = Guid.NewGuid(),
-                Name = dto.Name,
-                Image = dto.Image,
-                Email = dto.Email,
-                PasswordHash = BCrypt.Net.BCrypt.HashPassword(dto.PasswordHash),
-                Role = dto.Role,
-                IsEmailConfirmed = false
-            };
-
-            context.Users.Add(user);
-            await context.SaveChangesAsync();
-            var token = Convert.ToBase64String(RandomNumberGenerator.GetBytes(32));
-            _verificationTokens[user.Id] = (token, DateTime.UtcNow.AddHours(24));
-            var verificationLink = $"https://your-backend-domain.com/api/auth/verify-email?userId={user.Id}&token={token}";
-
-            try
-            {
-                await SendEmailUserController(
-                    user.Email,
-                    user.Name,
-                    "Verify your email",
-                    $@"
-                    <h2>Welcome {user.Name}</h2>
-                    <p>Please verify your email by clicking the link below:</p>
-                    <p><a href='{verificationLink}' target='_blank'>Verify Email</a></p>
-                    <br/>
-                    <p>This link will expire in 24 hours.</p>"
-                );
-            }
-            catch (Exception ex)
-            {
-                Console.WriteLine($"Email sending failed: {ex.Message}");
-            }
-
-            return CreatedAtAction(nameof(GetUser), new { id = user.Id }, new UserDto
-            {
-                Id = user.Id,
-                Name = user.Name,
-                Image = user.Image,
-                Email = user.Email,
-                Role = user.Role,
-                Conversations = new List<ConversationDto>()
-            });
-        }
-
-        [HttpPut("{id}")]
-        public async Task<IActionResult> UpdateUser(Guid id, UpdateUserDto dto)
-        {
-            if (!ModelState.IsValid) return BadRequest(ModelState);
-            var user = await context.Users.FindAsync(id);
-            if (user == null) return NotFound();
-
-            if (!string.IsNullOrWhiteSpace(dto.Name) && user.Name != dto.Name)
-                user.Name = dto.Name;
-
-            if (!string.IsNullOrWhiteSpace(dto.Image) && user.Image != dto.Image)
-                user.Image = dto.Image;
-
-            if (!string.IsNullOrWhiteSpace(dto.Email) && user.Email != dto.Email)
-            {
-                user.Email = dto.Email;
-                user.IsEmailConfirmed = false;
-
-                var token = Convert.ToBase64String(RandomNumberGenerator.GetBytes(32));
-                _verificationTokens[user.Id] = (token, DateTime.UtcNow.AddHours(24));
-                var verificationLink = $"https://your-backend-domain.com/api/auth/verify-email?userId={user.Id}&token={token}";
-
-                try
-                {
-                    await SendEmailUserController(
-                        user.Email,
-                        user.Name,
-                        "Verify your email",
-                        $@"
-                        <h2>Welcome {user.Name}</h2>
-                        <p>Please verify your email by clicking the link below:</p>
-                        <p><a href='{verificationLink}' target='_blank'>Verify Email</a></p>
-                        <br/>
-                        <p>This link will expire in 24 hours.</p>"
-                    );
-                }
-                catch (Exception ex)
-                {
-                    Console.WriteLine($"Email sending failed: {ex.Message}");
-                }
-            }
-
-            if (!string.IsNullOrWhiteSpace(dto.PasswordHash) && user.PasswordHash != dto.PasswordHash)
-                user.PasswordHash = BCrypt.Net.BCrypt.HashPassword(dto.PasswordHash);
-
-            if (!string.IsNullOrWhiteSpace(dto.Role) && user.Role != dto.Role)
-                user.Role = dto.Role;
-
-            await context.SaveChangesAsync();
-            return NoContent();
-        }
-
-        [HttpDelete("{id}")]
-        public async Task<IActionResult> DeleteUser(Guid id)
-        {
-            var user = await context.Users
-                .Include(u => u.Conversations)
-                .ThenInclude(c => c.Messages)
-                .FirstOrDefaultAsync(u => u.Id == id);
-
-            if (user == null) return NotFound();
-
-            if (user.Conversations != null)
-                context.Messages.RemoveRange(user.Conversations.SelectMany(c => c.Messages));
-
-            if (user.Conversations != null)
-                context.Conversations.RemoveRange(user.Conversations);
-
-            context.Users.Remove(user);
-
-            try
-            {
-                await context.SaveChangesAsync();
-            }
-            catch (Exception ex)
-            {
-                return StatusCode(500, $"Cannot delete user: {ex.Message}");
-            }
-
-            return NoContent();
-        }
-
-        private async Task SendEmailUserController(string toEmail, string toName, string subject, string htmlContent)
-        {
-            var client = new SendGridClient(emailSettings.ApiKey);
-
-            var from = new EmailAddress(emailSettings.SenderEmail, emailSettings.SenderName);
-            var to = new EmailAddress(toEmail, toName);
-            var msg = MailHelper.CreateSingleEmail(from, to, subject, plainTextContent: "", htmlContent: htmlContent);
-
-            var response = await client.SendEmailAsync(msg);
-
-            if (!response.IsSuccessStatusCode)
-            {
-                var body = await response.Body.ReadAsStringAsync();
-                throw new Exception($"SendGrid failed: {response.StatusCode}, {body}");
-            }
-        }
+        _userService = userService;
+        _userPlanService = userPlanService;
+        _serviceProviderService = serviceProviderService;
+        _currentUserService = currentUserService;
     }
+
+    [HttpGet("get-all-users")]
+    public async Task<IActionResult> GetAllUsers(CancellationToken ct) =>
+        FromResult(await _userService.GetAllAsync(ct));
+
+    [HttpGet("get-user-by-id/{id:guid}")]
+    public async Task<IActionResult> GetUserById(Guid id, CancellationToken ct) =>
+        FromResult(await _userService.GetByIdAsync(id, ct));
+
+    [HttpGet("service-providers/users")]
+    public async Task<IActionResult> GetUsersWithServiceProvider(CancellationToken ct) =>
+        FromResult(await _serviceProviderService.GetAllWithUsersAsync(ct));
+
+    [HttpGet("service-providers/users/filter")]
+    public async Task<IActionResult> GetServiceProvidersByStatus([FromQuery] bool isActive, CancellationToken ct) =>
+        FromResult(await _serviceProviderService.GetByActivationStatusAsync(isActive, ct));
+
+    [HttpPost("add-user")]
+    public async Task<IActionResult> AddUser([FromBody] CreateUserDto dto, CancellationToken ct) =>
+        FromResult(await _userService.CreateAsync(dto, ct));
+
+    [HttpPut("update-user/{id:guid}")]
+    public async Task<IActionResult> UpdateUser(Guid id, [FromBody] CreateUserDto dto, CancellationToken ct) =>
+        FromResult(await _userService.UpdateAsync(id, dto, ct));
+
+    [HttpDelete("delete/{id:guid}")]
+    public async Task<IActionResult> DeleteUser(Guid id, CancellationToken ct) =>
+        FromResult(await _userService.DeleteAsync(id, ct));
+
+    [HttpPost("request-service-provider")]
+    public async Task<IActionResult> CreateRequest([FromBody] InputServiceProviderDto dto, CancellationToken ct)
+    {
+        var userId = _currentUserService.GetCurrentUserId();
+        if (!userId.HasValue || userId.Value == Guid.Empty)
+            return Unauthorized(new ApiResponse { Success = false, Message = "User not authenticated" });
+
+        return FromResult(await _serviceProviderService.CreateRequestAsync(userId.Value, dto, ct));
+    }
+
+    [HttpGet("get-user-plan-by-id/{id:guid}")]
+    public async Task<IActionResult> GetEffectivePlan(Guid id, CancellationToken ct) =>
+        FromResult(await _userPlanService.GetEffectivePlanAsync(id, ct));
+
+    [HttpPost("add-user-plan-by-id/{id:guid}")]
+    public async Task<IActionResult> AssignPlan(Guid id, [FromBody] Guid? planId, CancellationToken ct) =>
+        FromResult(await _userPlanService.AssignPlanAsync(id, planId, ct));
+
+    [HttpPost("create-user-company/{userId:guid}")]
+    public async Task<IActionResult> CreateCompanyForUser(Guid userId, [FromBody] CompanyDto dto, CancellationToken ct) =>
+        FromResult(await _userService.CreateCompanyForUserAsync(userId, dto, ct));
 }

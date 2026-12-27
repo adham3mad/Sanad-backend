@@ -7,7 +7,7 @@ COPY Sanad.sln .
 
 # Copy project files
 COPY Sanad/*.csproj ./Sanad/
-RUN dotnet restore
+RUN dotnet restore Sanad/Sanad.csproj
 
 # Copy everything else
 COPY Sanad/. ./Sanad/

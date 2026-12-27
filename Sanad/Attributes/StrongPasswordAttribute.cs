@@ -1,14 +1,16 @@
 ﻿using System.ComponentModel.DataAnnotations;
 using System.Text.RegularExpressions;
 
-public class StrongPasswordAttribute : ValidationAttribute
-{
-    private static readonly Regex HasUpper = new Regex(@"[A-Z]+", RegexOptions.Compiled);
-    private static readonly Regex HasLower = new Regex(@"[a-z]+", RegexOptions.Compiled);
-    private static readonly Regex HasDigit = new Regex(@"\d+", RegexOptions.Compiled);
-    private static readonly Regex HasSpecial = new Regex(@"[\W_]+", RegexOptions.Compiled);
+namespace Sanad.Attributes;
 
-    protected override ValidationResult IsValid(object value, ValidationContext validationContext)
+public sealed class StrongPasswordAttribute : ValidationAttribute
+{
+    private static readonly Regex HasUpper = new(@"[A-Z]+", RegexOptions.Compiled);
+    private static readonly Regex HasLower = new(@"[a-z]+", RegexOptions.Compiled);
+    private static readonly Regex HasDigit = new(@"\d+", RegexOptions.Compiled);
+    private static readonly Regex HasSpecial = new(@"[\W_]+", RegexOptions.Compiled);
+
+    protected override ValidationResult? IsValid(object? value, ValidationContext validationContext)
     {
         var password = value as string;
 

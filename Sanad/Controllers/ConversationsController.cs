@@ -1,95 +1,71 @@
-﻿
-using Microsoft.AspNetCore.Authorization;
+﻿using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
-using Microsoft.EntityFrameworkCore;
-using Sanad.DTOs;
-using Sanad.Models.Data;
-using System.Security.Claims;
+using Sanad.Application.Common;
+using Sanad.Application.DTOs;
+using Sanad.Application.Interfaces;
+using Sanad.Domain.Interfaces.Services;
 
-namespace SanadAPI.Controllers
+namespace Sanad.Controllers;
+
+[Route("api/[controller]")]
+[Authorize]
+public sealed class ConversationsController : BaseApiController
 {
-    [Route("api/[controller]")]
-    [ApiController]
-    [AllowAnonymous]
+    private readonly IConversationService _conversationService;
+    private readonly ICurrentUserService _currentUserService;
 
-    public class ConversationsController : ControllerBase
+    public ConversationsController(
+        IConversationService conversationService,
+        ICurrentUserService currentUserService)
     {
-        private readonly DbEntity context;
+        _conversationService = conversationService;
+        _currentUserService = currentUserService;
+    }
 
-        public ConversationsController(DbEntity _context)
-        {
-            context = _context;
-        }
+    [HttpPost("add-conversation")]
+    public async Task<IActionResult> CreateConversation([FromBody] CreateConversationDto dto, CancellationToken ct)
+    {
+        var userId = _currentUserService.GetCurrentUserId();
+        if (!userId.HasValue || userId.Value == Guid.Empty)
+            return Unauthorized(new ApiResponse { Success = false, Message = "Invalid user." });
 
-        [HttpPost]
-        public async Task<ActionResult<ConversationDto>> CreateConversation(string Title ,Guid UserId)
-        {
-            var dto = new CreateConversationDto {
-                UserId = UserId, 
-                Title = Title
-            };
+        var result = await _conversationService.CreateAsync(userId.Value, dto, ct);
+        if (!result.IsSuccess)
+            return FromResult(result);
 
-            var conversation = new Conversation
-            {
-                Title = dto.Title,
-                User_Id = dto.UserId,
-                CreatedAt = DateTime.UtcNow
-            };
+        return CreatedAtAction(
+            nameof(GetConversation),
+            new { id = result.Data!.Id },
+            new ApiResponse<ConversationDto> { Success = true, Data = result.Data });
+    }
 
-            context.Conversations.Add(conversation);
-            await context.SaveChangesAsync();
+    [HttpGet("get-conversation-by-id/{id:int}")]
+    public async Task<IActionResult> GetConversation(int id, CancellationToken ct)
+    {
+        var userId = _currentUserService.GetCurrentUserId();
+        if (!userId.HasValue || userId.Value == Guid.Empty)
+            return Unauthorized(new ApiResponse { Success = false, Message = "Invalid user." });
 
-            return new ConversationDto
-            {
-                Id = conversation.Id,
-                Title = conversation.Title,
-                CreatedAt = conversation.CreatedAt,
-                Messages = new List<MessageDto>()
-            };
-        }
+        return FromResult(await _conversationService.GetByIdAsync(id, userId.Value, ct));
+    }
 
-        [HttpGet("user/{userId}")]
-        public async Task<ActionResult<IEnumerable<ConversationDto>>> GetUserConversations(Guid userId)
-        {
-            var conversations = await context.Conversations
-                .Where(c => c.User_Id == userId)
-                .Include(c => c.Messages)
-                .Select(c => new ConversationDto
-                {
-                    Id = c.Id,
-                    Title = c.Title,
-                    CreatedAt = c.CreatedAt,
-                    Messages = c.Messages.Select(m => new MessageDto
-                    {
-                        Id = m.Id,
-                        Role = m.Role,
-                        Content = m.Content,
-                        CreatedAt = m.CreatedAt
-                    }).ToList()
-                })
-                .ToListAsync();
+    [HttpGet("get-user-conversations/{userId:guid}")]
+    public async Task<IActionResult> GetUserConversations(Guid userId, CancellationToken ct)
+    {
+        var currentUserId = _currentUserService.GetCurrentUserId();
+        if (!currentUserId.HasValue || currentUserId.Value == Guid.Empty)
+            return Unauthorized(new ApiResponse { Success = false, Message = "Invalid user." });
 
-            if (!conversations.Any())
-                return NotFound($"No conversations found for user {userId}");
+        return FromResult(await _conversationService.GetUserConversationsAsync(userId, currentUserId.Value, ct));
+    }
 
-            return conversations;
-        }
+    [HttpDelete("delete-conversation/{id:int}")]
+    public async Task<IActionResult> DeleteConversation(int id, CancellationToken ct)
+    {
+        var userId = _currentUserService.GetCurrentUserId();
+        if (!userId.HasValue || userId.Value == Guid.Empty)
+            return Unauthorized(new ApiResponse { Success = false, Message = "Invalid user." });
 
-        [HttpDelete("{id}")]
-        public async Task<IActionResult> DeleteConversation(int id) 
-        {
-
-            var conv = await context.Conversations
-                .Include(c => c.Messages)
-                .FirstOrDefaultAsync(c => c.Id == id);
-
-            if (conv == null) return NotFound();
-
-
-            context.Messages.RemoveRange(conv.Messages);
-            context.Conversations.Remove(conv);
-            await context.SaveChangesAsync();
-            return NoContent();
-        }
+        return FromResult(await _conversationService.DeleteAsync(id, userId.Value, ct));
     }
 }

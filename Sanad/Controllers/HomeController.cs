@@ -1,19 +1,17 @@
-﻿using Microsoft.AspNetCore.Mvc;
+﻿using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Mvc;
 
-namespace SanadAPI.Controllers
+namespace Sanad.Controllers;
+
+[Route("/")]
+[AllowAnonymous]
+public sealed class HomeController : BaseApiController
 {
-    [ApiController]
-    [Route("/")]
-    public class HomeController : ControllerBase
-    {
-        [HttpGet]
-        public IActionResult Index()
+    [HttpGet]
+    public IActionResult Index() =>
+        Ok(new
         {
-            return Ok(new
-            {
-                message = "🚀 Sanad API is running successfully",
-                swagger = "/swagger"
-            });
-        }
-    }
+            message = "Sanad API is running successfully",
+            swagger = "/swagger"
+        });
 }
